@@ -1,0 +1,17 @@
+Set up the iCanvas Wayfair MCP on STAGING (Kroto/ica-presta-jobs, services/Dashboard). LOOPBACK=127.0.0.1  PORT=8765
+0. git ls-remote origin wf/mcp-release must show the branch (Phil shares it first; if empty, STOP and ask Phil).
+1. Deploy branch wf/mcp-release, then: composer install --no-dev --optimize-autoloader
+2. With the import/messenger consumers idle: php bin/console doctrine:migrations:migrate --no-interaction   (indexes only, ~2 min online, safe to re-run)
+3. php bin/console wayfair:catalog:overview:warm, then cron it every 4 minutes.
+   The cron, the web app and the MCP server must share the cache pool wayfair.overview_cache. One host: default is fine.
+   Separate containers/tasks: set its adapter to cache.adapter.doctrine_dbal or Redis in config/packages/cache.yaml.
+4. Service environment (NOT a .env file):
+   WAYFAIR_ALLOW_WRITES=0              staging never writes to Wayfair: its credentials reach production
+   WAYFAIR_RATE_LIMIT_PER_MINUTE=20    staging shares production's 60/min Wayfair budget (counted per host: run one staging task)
+   WAYFAIR_MCP_TOKEN=<openssl rand -hex 32>
+   (leave WAYFAIR_MCP_ALLOW_WRITES unset)
+5. Don't run the Wayfair workers on staging: no messenger consumers, no inventory/order/catalog crons. Only the web app, the MCP server and the warm cron.
+6. Run as a supervised service: php bin/console wayfair:mcp:serve --http=$LOOPBACK:$PORT
+7. HTTPS reverse proxy on the same host: https://<staging-host>/mcp  ->  http://$LOOPBACK:$PORT/mcp
+8. Restart workers (messenger:stop-workers), the MCP listener and PHP-FPM, then in their environment: php bin/console wayfair:writes:status --expect-off must print Wayfair writes: OFF (exit 0). Also prove writes are refused: php bin/console wayfair:catalog:push ZZ-WRITE-TEST   (a part number that does not exist; no --dry-run) must say "Refused: writes to Wayfair are disabled". "Unknown supplier part numbers" means the guard is open: STOP.
+9. Smoke test (below), then send Leon the URL + token through a password manager.
